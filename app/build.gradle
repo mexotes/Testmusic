@@ -10,8 +10,8 @@ android {
         applicationId 'com.mexo.music'
         minSdk 24
         targetSdk 34
-        versionCode 5
-        versionName '4.0'
+        versionCode 6
+        versionName '4.1'
         /* Extractor + Rhino + OkHttp milake method count zyada hota hai */
         multiDexEnabled true
     }
