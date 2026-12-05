@@ -5,6 +5,10 @@ import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Shader;
+import android.graphics.BitmapShader;
 import android.media.MediaPlayer;
 import android.os.Bundle;
 import android.os.Handler;
@@ -19,7 +23,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.ListView;
-import android.widget.SeekBar;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -32,8 +36,12 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -76,11 +84,15 @@ public class MainActivity extends Activity {
 
     private EditText searchBox;
     private ListView listView;
-    private Button tabHome, tabHistory, tabPlaylist, clearBtn;
-    private ImageView pArt;
-    private TextView pTitle, pArtist, curTime, durTime;
-    private SeekBar seek;
-    private Button playBtn;
+    private TextView tabHome, tabHistory, tabPlaylist, bigTitle;
+    private Button clearBtn, searchBtn;
+    private View searchRow, listPanel, playerPanel, nextStrip;
+    private ImageView pArt, nextArt;
+    private TextView pTitle, pArtist, pTitle2, pArtist2, curTime, durTime;
+    private TextView playBtn, playBtn2, pSave, shuffleBtn, repeatBtn, nextTitle, nextSub;
+    private ProgressBar miniProg;
+    private DiscView disc;
+    private float discAngle = 0f;
 
     private final List<Row> rows = new ArrayList<>();
     private RowAdapter adapter;
@@ -90,6 +102,9 @@ public class MainActivity extends Activity {
     private int queuePos = -1;
     private Song nowPlaying;
     private int mode = MODE_HOME;
+    private boolean shuffle = false;
+    private boolean repeatOne = false;
+    private final Random rnd = new Random();
 
     private MediaPlayer mp;
     private int playToken = 0;
@@ -98,12 +113,34 @@ public class MainActivity extends Activity {
     private final ExecutorService exec = Executors.newCachedThreadPool();
     private final LruCache<String, Bitmap> imgCache = new LruCache<>(60);
 
+    /* v4 - SPEED FIX: resolved stream URL ka cache.
+       Gaana bajne me der isliye hoti thi kyunki har tap par YouTube ka
+       link naye sire se nikaalna padta tha (extractor = kai network
+       calls + JS decipher, 2-6 second). Ek baar nikla link ~6 ghante
+       chalta hai, isliye use cache kar liya: dobara wahi gaana tap ho
+       to bina wait ke bajta hai. Saath me agla gaana pehle se resolve
+       karke rakh lete hain (prefetch), taaki Next dabate hi baje. */
+    private final Map<String, String> urlCache = new HashMap<>();
+    private final Map<String, Long> urlCacheTime = new HashMap<>();
+    private final Set<String> resolving = new HashSet<>();
+    private static final long URL_TTL = 4L * 60 * 60 * 1000;
+
     private final Runnable updater = new Runnable() {
         @Override public void run() {
             if (mp != null && nowPlaying != null) {
                 try {
-                    seek.setProgress(mp.getCurrentPosition() / 1000);
-                    curTime.setText(fmt(mp.getCurrentPosition() / 1000));
+                    int pos = mp.getCurrentPosition();
+                    int dur = mp.getDuration();
+                    curTime.setText(fmt(pos / 1000));
+                    if (dur > 0) {
+                        float f = pos / (float) dur;
+                        disc.setProgress(f);
+                        miniProg.setProgress((int) (f * 1000));
+                    }
+                    if (mp.isPlaying()) {
+                        discAngle = (discAngle + 2.2f) % 360f;
+                        disc.setRotation(discAngle);
+                    }
                 } catch (Exception ignored) {}
             }
             handler.postDelayed(this, 500);
@@ -117,23 +154,41 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences("mexo", MODE_PRIVATE);
         history = loadList("history");
         playlist = loadList("playlist");
+        loadUrlCache();
 
         searchBox = findViewById(R.id.searchBox);
         listView = findViewById(R.id.list);
         tabHome = findViewById(R.id.tabHome);
         tabHistory = findViewById(R.id.tabHistory);
         tabPlaylist = findViewById(R.id.tabPlaylist);
+        bigTitle = findViewById(R.id.bigTitle);
         clearBtn = findViewById(R.id.clearBtn);
+        searchBtn = findViewById(R.id.searchBtn);
+        searchRow = findViewById(R.id.searchRow);
+        listPanel = findViewById(R.id.listPanel);
+        playerPanel = findViewById(R.id.playerPanel);
+        nextStrip = findViewById(R.id.nextStrip);
         pArt = findViewById(R.id.pArt);
+        nextArt = findViewById(R.id.nextArt);
         pTitle = findViewById(R.id.pTitle);
         pArtist = findViewById(R.id.pArtist);
+        pTitle2 = findViewById(R.id.pTitle2);
+        pArtist2 = findViewById(R.id.pArtist2);
         curTime = findViewById(R.id.curTime);
         durTime = findViewById(R.id.durTime);
-        seek = findViewById(R.id.seek);
+        miniProg = findViewById(R.id.miniProg);
+        disc = findViewById(R.id.disc);
         playBtn = findViewById(R.id.playBtn);
-        Button searchBtn = findViewById(R.id.searchBtn);
-        Button prevBtn = findViewById(R.id.prevBtn);
-        Button nextBtn = findViewById(R.id.nextBtn);
+        playBtn2 = findViewById(R.id.playBtn2);
+        pSave = findViewById(R.id.pSave);
+        shuffleBtn = findViewById(R.id.shuffleBtn);
+        repeatBtn = findViewById(R.id.repeatBtn);
+        nextTitle = findViewById(R.id.nextTitle);
+        nextSub = findViewById(R.id.nextSub);
+        TextView prevBtn = findViewById(R.id.prevBtn);
+        TextView nextBtn = findViewById(R.id.nextBtn);
+        TextView prevBtn2 = findViewById(R.id.prevBtn2);
+        TextView nextBtn2 = findViewById(R.id.nextBtn2);
 
         adapter = new RowAdapter();
         listView.setAdapter(adapter);
@@ -141,6 +196,13 @@ public class MainActivity extends Activity {
             Row r = rows.get(position);
             if (!r.header) onSongTapped(r.song);
         });
+
+        findViewById(R.id.searchToggle).setOnClickListener(v -> {
+            boolean show = searchRow.getVisibility() != View.VISIBLE;
+            searchRow.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show) searchBox.requestFocus();
+        });
+        findViewById(R.id.topPlaylist).setOnClickListener(v -> showPlaylist());
 
         View.OnClickListener doSearch = v -> {
             String q = searchBox.getText().toString().trim();
@@ -171,28 +233,54 @@ public class MainActivity extends Activity {
                 .show());
 
         playBtn.setOnClickListener(v -> togglePlay());
-        nextBtn.setOnClickListener(v -> next());
+        playBtn2.setOnClickListener(v -> togglePlay());
         prevBtn.setOnClickListener(v -> prev());
-
-        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
-                if (fromUser && mp != null && nowPlaying != null) mp.seekTo(progress * 1000);
+        prevBtn2.setOnClickListener(v -> prev());
+        nextBtn.setOnClickListener(v -> next());
+        nextBtn2.setOnClickListener(v -> next());
+        findViewById(R.id.miniText).setOnClickListener(v -> openPlayer());
+        pArt.setOnClickListener(v -> openPlayer());
+        findViewById(R.id.backBtn).setOnClickListener(v -> closePlayer());
+        nextStrip.setOnClickListener(v -> next());
+        pSave.setOnClickListener(v -> { if (nowPlaying != null) toggleSave(nowPlaying); });
+        shuffleBtn.setOnClickListener(v -> {
+            shuffle = !shuffle;
+            shuffleBtn.setBackgroundResource(shuffle ? R.drawable.panel_bg : 0);
+            toast(shuffle ? "Shuffle ON 🔀" : "Shuffle OFF");
+        });
+        repeatBtn.setOnClickListener(v -> {
+            repeatOne = !repeatOne;
+            repeatBtn.setText(repeatOne ? "🔂" : "🔁");
+            repeatBtn.setBackgroundResource(repeatOne ? R.drawable.panel_bg : 0);
+            toast(repeatOne ? "Repeat One ON 🔂" : "Repeat: Queue");
+        });
+        disc.setListener(new DiscView.Listener() {
+            @Override public void onSeek(float frac) {
+                if (mp != null && nowPlaying != null) {
+                    try {
+                        int dur = mp.getDuration();
+                        if (dur > 0) mp.seekTo((int) (frac * dur));
+                    } catch (Exception ignored) {}
+                }
             }
-            @Override public void onStartTrackingTouch(SeekBar sb) {}
-            @Override public void onStopTrackingTouch(SeekBar sb) {}
+            @Override public void onTap() { togglePlay(); }
         });
 
         mp = new MediaPlayer();
         mp.setOnPreparedListener(m -> {
-            seek.setMax(m.getDuration() / 1000);
             durTime.setText(fmt(m.getDuration() / 1000));
             m.start();
-            playBtn.setText("⏸");
+            setPlayIcon("⏸");
+            prefetchNext();
         });
-        mp.setOnCompletionListener(m -> next());
+        mp.setOnCompletionListener(m -> {
+            if (repeatOne && nowPlaying != null) play(nowPlaying);
+            else next();
+        });
         mp.setOnErrorListener((m, what, extra) -> {
-            /* Loading (⏳) hamesha clear hoga - hourglass atakna nahi chahiye */
-            playFailed();
+            /* Loading (⏳) hamesha clear hoga - hourglass atakna nahi chahiye.
+               Player ka error code bhi toast me, taaki wajah pata chale. */
+            playFailed("player " + what + "/" + extra);
             return true;
         });
 
@@ -204,13 +292,19 @@ public class MainActivity extends Activity {
 
     private void setMode(int m) {
         mode = m;
-        tabHome.setBackgroundResource(m == MODE_HOME || m == MODE_SEARCH ? R.drawable.btn_green : R.drawable.tab_off);
-        tabHome.setTextColor(m == MODE_HOME || m == MODE_SEARCH ? 0xFF000000 : 0xFFFFFFFF);
-        tabHistory.setBackgroundResource(m == MODE_HISTORY ? R.drawable.btn_green : R.drawable.tab_off);
-        tabHistory.setTextColor(m == MODE_HISTORY ? 0xFF000000 : 0xFFFFFFFF);
-        tabPlaylist.setBackgroundResource(m == MODE_PLAYLIST ? R.drawable.btn_green : R.drawable.tab_off);
-        tabPlaylist.setTextColor(m == MODE_PLAYLIST ? 0xFF000000 : 0xFFFFFFFF);
+        styleTab(tabHome, m == MODE_HOME || m == MODE_SEARCH);
+        styleTab(tabHistory, m == MODE_HISTORY);
+        styleTab(tabPlaylist, m == MODE_PLAYLIST);
+        bigTitle.setText(m == MODE_HISTORY ? "History"
+                : m == MODE_PLAYLIST ? "Playlist"
+                : m == MODE_SEARCH ? "Search" : "Home");
         clearBtn.setVisibility(m == MODE_HISTORY && !history.isEmpty() ? View.VISIBLE : View.GONE);
+    }
+
+    private void styleTab(TextView t, boolean active) {
+        t.setTextColor(active ? 0xFFFFFFFF : 0xFFFFD3E4);
+        t.setTypeface(null, active ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+        t.setTextSize(active ? 17 : 16);
     }
 
     private void setRows(List<Row> newRows) {
@@ -318,6 +412,49 @@ public class MainActivity extends Activity {
         setRows(out);
     }
 
+    /* ================= Player screen ================= */
+
+    private void openPlayer() {
+        if (nowPlaying == null) { toast("Pehle koi gaana chuno"); return; }
+        listPanel.setVisibility(View.GONE);
+        playerPanel.setVisibility(View.VISIBLE);
+    }
+
+    private void closePlayer() {
+        playerPanel.setVisibility(View.GONE);
+        listPanel.setVisibility(View.VISIBLE);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (playerPanel.getVisibility() == View.VISIBLE) closePlayer();
+        else super.onBackPressed();
+    }
+
+    private void setPlayIcon(String t) {
+        playBtn.setText(t);
+        playBtn2.setText(t);
+    }
+
+    private void updateSaveIcon() {
+        if (nowPlaying == null) return;
+        boolean saved = isSaved(nowPlaying.id);
+        pSave.setText(saved ? "✓" : "＋");
+        pSave.setTextColor(saved ? 0xFFE91E63 : 0xFFFFFFFF);
+    }
+
+    private void updateNextStrip() {
+        if (queue.size() > 1 && queuePos >= 0) {
+            Song nx = queue.get((queuePos + 1) % queue.size());
+            nextStrip.setVisibility(View.VISIBLE);
+            nextTitle.setText(nx.title);
+            nextSub.setText(nx.artists + "  •  " + fmt(nx.duration));
+            loadImage(nx.image, nextArt);
+        } else {
+            nextStrip.setVisibility(View.GONE);
+        }
+    }
+
     /* ================= Player ================= */
 
     private void onSongTapped(Song s) {
@@ -339,49 +476,155 @@ public class MainActivity extends Activity {
         addHistory(s);
         pTitle.setText(s.title);
         pArtist.setText(s.artists);
+        pTitle2.setText(s.title);
+        pArtist2.setText(s.artists);
         loadImage(s.image, pArt);
-        playBtn.setText("⏳");
-        seek.setProgress(0);
+        loadDiscImage(s.image);
+        setPlayIcon("⏳");
         curTime.setText("0:00");
-        if (s.duration > 0) {
-            seek.setMax(s.duration);
-            durTime.setText(fmt(s.duration));
-        } else {
-            durTime.setText("0:00");
-        }
+        disc.setProgress(0);
+        miniProg.setProgress(0);
+        if (s.duration > 0) durTime.setText(fmt(s.duration));
+        else durTime.setText("0:00");
+        updateSaveIcon();
+        updateNextStrip();
         adapter.notifyDataSetChanged();
-        /* v3 - JioSaavn wala play tareeka (/api/song + /api/stream) pura hata diya.
-           Search Netlify API se aata hai, lekin gaane ka stream link YouTube
-           kisi hosted server ko nahi deta - isliye link app ke andar hi
-           YtStreamResolver (NewPipeExtractor) se nikalta hai, phone ke apne
-           net se. Link mile to wahi MediaPlayer ko dete hain; na mile to
-           hourglass clear karke saaf message - atakna bilkul nahi. */
+        /* v4 SPEED: pehle cache dekho - link pehle se nikla hua hai to
+           seedha bajao, extractor ka wait hi khatm. Cache na ho tabhi
+           YtStreamResolver se link nikalo (phone ke apne net se, kyunki
+           YouTube hosted server ko link nahi deta), phir cache kar lo. */
         final int token = ++playToken;
+        String hit = cachedUrl(s.id);
+        if (hit != null) {
+            startStream(hit);
+            return;
+        }
         exec.execute(() -> {
             String url = null;
-            try { url = YtStreamResolver.resolve(s.id); } catch (Exception ignored) {}
+            String failReason = null;
+            try {
+                url = YtStreamResolver.resolve(s.id);
+            } catch (Exception e) {
+                failReason = shortReason(e);
+            }
+            if (url != null && !url.isEmpty()) cacheUrl(s.id, url);
             final String streamUrl = url;
+            final String reason = failReason;
             runOnUiThread(() -> {
                 if (token != playToken || nowPlaying == null || !nowPlaying.id.equals(s.id)) return;
                 if (streamUrl == null || streamUrl.isEmpty()) {
-                    playFailed();
+                    playFailed(reason != null ? reason : "link nahi mila");
                     return;
                 }
-                try {
-                    mp.reset();
-                    mp.setDataSource(streamUrl);
-                    mp.prepareAsync();
-                } catch (Exception e) {
-                    playFailed();
-                }
+                startStream(streamUrl);
             });
         });
     }
 
+    private void startStream(String url) {
+        try {
+            mp.reset();
+            mp.setDataSource(url);
+            mp.prepareAsync();
+        } catch (Exception e) {
+            playFailed(shortReason(e));
+        }
+    }
+
+    /* Agle gaane ka link pehle se nikaal kar cache me rakho,
+       taaki Next dabane par (ya gaana khatm hone par) wait na ho. */
+    private void prefetchNext() {
+        if (queue.size() <= 1 || queuePos < 0) return;
+        Song nx = queue.get((queuePos + 1) % queue.size());
+        if (nx == null || cachedUrl(nx.id) != null) return;
+        synchronized (resolving) {
+            if (!resolving.add(nx.id)) return;
+        }
+        exec.execute(() -> {
+            try {
+                String u = YtStreamResolver.resolve(nx.id);
+                if (u != null && !u.isEmpty()) cacheUrl(nx.id, u);
+            } catch (Exception ignored) {
+            } finally {
+                synchronized (resolving) { resolving.remove(nx.id); }
+            }
+        });
+    }
+
+    /* ================= Stream URL cache ================= */
+
+    private String cachedUrl(String id) {
+        Long t = urlCacheTime.get(id);
+        if (t == null) return null;
+        if (System.currentTimeMillis() - t > URL_TTL) {
+            urlCache.remove(id);
+            urlCacheTime.remove(id);
+            return null;
+        }
+        return urlCache.get(id);
+    }
+
+    private void cacheUrl(String id, String url) {
+        urlCache.put(id, url);
+        urlCacheTime.put(id, System.currentTimeMillis());
+        saveUrlCache();
+    }
+
+    private void loadUrlCache() {
+        try {
+            JSONObject root = new JSONObject(prefs.getString("urlcache", "{}"));
+            Iterator<String> keys = root.keys();
+            long now = System.currentTimeMillis();
+            while (keys.hasNext()) {
+                String id = keys.next();
+                JSONObject e = root.getJSONObject(id);
+                long t = e.optLong("t");
+                if (now - t <= URL_TTL) {
+                    urlCache.put(id, e.optString("u"));
+                    urlCacheTime.put(id, t);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void saveUrlCache() {
+        try {
+            /* Cache zyada bada na ho - sabse purane hata kar max 80 rakho */
+            while (urlCache.size() > 80) {
+                String oldest = null;
+                long ot = Long.MAX_VALUE;
+                for (Map.Entry<String, Long> e : urlCacheTime.entrySet()) {
+                    if (e.getValue() < ot) { ot = e.getValue(); oldest = e.getKey(); }
+                }
+                if (oldest == null) break;
+                urlCache.remove(oldest);
+                urlCacheTime.remove(oldest);
+            }
+            JSONObject root = new JSONObject();
+            for (Map.Entry<String, String> e : urlCache.entrySet()) {
+                JSONObject o = new JSONObject();
+                o.put("u", e.getValue());
+                o.put("t", urlCacheTime.get(e.getKey()));
+                root.put(e.getKey(), o);
+            }
+            prefs.edit().putString("urlcache", root.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    /* Exception ki wajah ko chhota, padhne layak toast-text banao (max ~60 chars) */
+    private static String shortReason(Exception e) {
+        String m = e.getMessage();
+        String s = e.getClass().getSimpleName() + (m != null && !m.isEmpty() ? ": " + m : "");
+        if (s.length() > 60) s = s.substring(0, 60);
+        return s;
+    }
+
     /* Bajna fail ho jaye to loading wala hourglass hamesha clear + saaf message */
-    private void playFailed() {
-        playBtn.setText("▶");
-        toast("Ye gaana nahi baj paya, dusra try karo");
+    private void playFailed(String why) {
+        setPlayIcon("▶");
+        toast(why == null || why.isEmpty()
+                ? "Ye gaana nahi baj paya, dusra try karo"
+                : "Nahi baja: " + why);
     }
 
     private void togglePlay() {
@@ -389,20 +632,26 @@ public class MainActivity extends Activity {
         try {
             if (mp.isPlaying()) {
                 mp.pause();
-                playBtn.setText("▶");
+                setPlayIcon("▶");
             } else {
                 mp.start();
-                playBtn.setText("⏸");
+                setPlayIcon("⏸");
             }
         } catch (Exception e) {
             /* Player taiyaar hi nahi hai (pichhla gaana fail hua tha) - button reset */
-            playBtn.setText("▶");
+            setPlayIcon("▶");
         }
     }
 
     private void next() {
         if (queue.isEmpty() || queuePos < 0) return;
-        queuePos = (queuePos + 1) % queue.size();
+        if (shuffle && queue.size() > 1) {
+            int n;
+            do { n = rnd.nextInt(queue.size()); } while (n == queuePos);
+            queuePos = n;
+        } else {
+            queuePos = (queuePos + 1) % queue.size();
+        }
         play(queue.get(queuePos));
     }
 
@@ -437,6 +686,7 @@ public class MainActivity extends Activity {
             toast("Meri Playlist me save ho gaya 💚");
         }
         saveList("playlist", playlist);
+        updateSaveIcon();
         if (mode == MODE_PLAYLIST) showPlaylist();
         else adapter.notifyDataSetChanged();
     }
@@ -489,24 +739,54 @@ public class MainActivity extends Activity {
         return (i > 0 ? artists.substring(0, i) : artists).trim();
     }
 
+    /* v4: saari photos gol (circle) dikhti hain - reference app jaisa.
+       Cache me gol wala bitmap hi rakha hai taaki har jagah wahi mile. */
     private void loadImage(String url, ImageView iv) {
         if (url == null || url.isEmpty()) { iv.setImageBitmap(null); return; }
         iv.setTag(url);
         Bitmap cached = imgCache.get(url);
         if (cached != null) { iv.setImageBitmap(cached); return; }
         iv.setImageBitmap(null);
+        fetchImage(url, bmp -> runOnUiThread(() -> { if (url.equals(iv.getTag())) iv.setImageBitmap(bmp); }));
+    }
+
+    private void loadDiscImage(String url) {
+        if (url == null || url.isEmpty()) { disc.setBitmap(null); return; }
+        disc.setTag(url);
+        Bitmap cached = imgCache.get(url);
+        if (cached != null) { disc.setBitmap(cached); return; }
+        fetchImage(url, bmp -> runOnUiThread(() -> { if (url.equals(disc.getTag())) disc.setBitmap(bmp); }));
+    }
+
+    private interface BmpCb { void onBmp(Bitmap b); }
+
+    private void fetchImage(String url, BmpCb cb) {
         exec.execute(() -> {
             try {
                 HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
                 c.setConnectTimeout(10000);
                 c.setReadTimeout(15000);
-                Bitmap bmp = BitmapFactory.decodeStream(c.getInputStream());
-                if (bmp != null) {
-                    imgCache.put(url, bmp);
-                    runOnUiThread(() -> { if (url.equals(iv.getTag())) iv.setImageBitmap(bmp); });
+                Bitmap raw = BitmapFactory.decodeStream(c.getInputStream());
+                if (raw != null) {
+                    Bitmap circ = circleCrop(raw);
+                    imgCache.put(url, circ);
+                    cb.onBmp(circ);
                 }
             } catch (Exception ignored) {}
         });
+    }
+
+    private static Bitmap circleCrop(Bitmap b) {
+        int size = Math.min(b.getWidth(), b.getHeight());
+        int x = (b.getWidth() - size) / 2;
+        int y = (b.getHeight() - size) / 2;
+        Bitmap squared = Bitmap.createBitmap(b, x, y, size, size);
+        Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(out);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setShader(new BitmapShader(squared, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
+        cv.drawCircle(size / 2f, size / 2f, size / 2f, p);
+        return out;
     }
 
     private String fmt(int sec) {
@@ -553,14 +833,16 @@ public class MainActivity extends Activity {
             ImageView img = v.findViewById(R.id.rowImg);
             TextView t = v.findViewById(R.id.rowTitle);
             TextView sub = v.findViewById(R.id.rowSub);
+            TextView dur = v.findViewById(R.id.rowDur);
             Button saveBtn = v.findViewById(R.id.saveBtn);
             boolean playing = nowPlaying != null && nowPlaying.id.equals(s.id);
             t.setText((playing ? "▶ " : "") + s.title);
-            t.setTextColor(playing ? 0xFF1DB954 : 0xFFFFFFFF);
-            sub.setText(s.artists + "  •  " + fmt(s.duration));
+            t.setTextColor(playing ? 0xFF4FB3F7 : 0xFFFFFFFF);
+            sub.setText(s.artists);
+            dur.setText(fmt(s.duration));
             boolean saved = isSaved(s.id);
             saveBtn.setText(saved ? "✓" : "＋");
-            saveBtn.setTextColor(saved ? 0xFF1DB954 : 0xFFFFFFFF);
+            saveBtn.setTextColor(saved ? 0xFFE91E63 : 0xFFFFFFFF);
             saveBtn.setOnClickListener(vv -> toggleSave(s));
             /* Row pe seedha click bhi - list ke click par bharosa nahi,
                kyunki row ke andar ka button kabhi-kabhi list ka tap rok deta hai */
