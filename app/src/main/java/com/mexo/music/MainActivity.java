@@ -108,6 +108,11 @@ public class MainActivity extends Activity {
 
     private MediaPlayer mp;
     private int playToken = 0;
+    /* Player taiyaar (prepared) hai ya nahi - v4.1: taiyaar hone se pehle
+       player se position/duration puchna hi -38 error ki jad thi. */
+    private boolean playerReady = false;
+    /* Ek gaane par ek baar fresh-link retry ka flag (v4.1) */
+    private boolean retriedFresh = false;
     private SharedPreferences prefs;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService exec = Executors.newCachedThreadPool();
@@ -127,7 +132,7 @@ public class MainActivity extends Activity {
 
     private final Runnable updater = new Runnable() {
         @Override public void run() {
-            if (mp != null && nowPlaying != null) {
+            if (mp != null && nowPlaying != null && playerReady) {
                 try {
                     int pos = mp.getCurrentPosition();
                     int dur = mp.getDuration();
@@ -268,6 +273,7 @@ public class MainActivity extends Activity {
 
         mp = new MediaPlayer();
         mp.setOnPreparedListener(m -> {
+            playerReady = true;
             durTime.setText(fmt(m.getDuration() / 1000));
             m.start();
             setPlayIcon("⏸");
@@ -278,9 +284,31 @@ public class MainActivity extends Activity {
             else next();
         });
         mp.setOnErrorListener((m, what, extra) -> {
-            /* Loading (⏳) hamesha clear hoga - hourglass atakna nahi chahiye.
-               Player ka error code bhi toast me, taaki wajah pata chale. */
-            playFailed("player " + what + "/" + extra);
+            /* v4.1: pehli error par ek baar khud retry - cached link
+               purana/IP badalne se mar sakta hai, isliye cache hata kar
+               fresh link nikaal ke dobara bajao. Dusri baar bhi fail ho
+               tabhi toast dikhao (hourglass hamesha clear hoga). */
+            if (!retriedFresh && nowPlaying != null) {
+                retriedFresh = true;
+                playerReady = false;
+                final Song s = nowPlaying;
+                final int token = playToken;
+                evictUrl(s.id);
+                setPlayIcon("⏳");
+                exec.execute(() -> {
+                    String url = null;
+                    try { url = YtStreamResolver.resolve(s.id); } catch (Exception ignored) {}
+                    if (url != null && !url.isEmpty()) cacheUrl(s.id, url);
+                    final String fresh = url;
+                    runOnUiThread(() -> {
+                        if (token != playToken || nowPlaying == null || !nowPlaying.id.equals(s.id)) return;
+                        if (fresh == null || fresh.isEmpty()) playFailed("player " + what + "/" + extra);
+                        else startStream(fresh);
+                    });
+                });
+            } else {
+                playFailed("player " + what + "/" + extra);
+            }
             return true;
         });
 
@@ -473,6 +501,8 @@ public class MainActivity extends Activity {
 
     private void play(Song s) {
         nowPlaying = s;
+        playerReady = false;
+        retriedFresh = false;
         addHistory(s);
         pTitle.setText(s.title);
         pArtist.setText(s.artists);
@@ -570,6 +600,13 @@ public class MainActivity extends Activity {
         saveUrlCache();
     }
 
+    /* Kharab/purana cached link hata do (v4.1 retry ke liye) */
+    private void evictUrl(String id) {
+        urlCache.remove(id);
+        urlCacheTime.remove(id);
+        saveUrlCache();
+    }
+
     private void loadUrlCache() {
         try {
             JSONObject root = new JSONObject(prefs.getString("urlcache", "{}"));
@@ -621,6 +658,7 @@ public class MainActivity extends Activity {
 
     /* Bajna fail ho jaye to loading wala hourglass hamesha clear + saaf message */
     private void playFailed(String why) {
+        playerReady = false;
         setPlayIcon("▶");
         toast(why == null || why.isEmpty()
                 ? "Ye gaana nahi baj paya, dusra try karo"
@@ -628,7 +666,7 @@ public class MainActivity extends Activity {
     }
 
     private void togglePlay() {
-        if (mp == null || nowPlaying == null) return;
+        if (mp == null || nowPlaying == null || !playerReady) return;
         try {
             if (mp.isPlaying()) {
                 mp.pause();
