@@ -3,17 +3,17 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="horizontal"
-    android:paddingLeft="12dp"
+    android:paddingLeft="14dp"
     android:paddingRight="8dp"
-    android:paddingTop="10dp"
-    android:paddingBottom="10dp"
+    android:paddingTop="9dp"
+    android:paddingBottom="9dp"
     android:gravity="center_vertical"
     android:descendantFocusability="blocksDescendants">
 
     <ImageView
         android:id="@+id/rowImg"
-        android:layout_width="54dp"
-        android:layout_height="54dp"
+        android:layout_width="56dp"
+        android:layout_height="56dp"
         android:scaleType="centerCrop" />
 
     <LinearLayout
@@ -37,18 +37,11 @@
             android:id="@+id/rowSub"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:textColor="#9AA5B1"
+            android:textColor="#AAAAAA"
             android:textSize="13sp"
             android:maxLines="1"
             android:ellipsize="end" />
     </LinearLayout>
-
-    <TextView
-        android:id="@+id/rowDur"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:textColor="#9AA5B1"
-        android:textSize="13sp" />
 
     <Button
         android:id="@+id/saveBtn"
