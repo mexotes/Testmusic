@@ -20,14 +20,11 @@
             android:paddingLeft="14dp"
             android:paddingRight="6dp">
 
-            <TextView
-                android:layout_width="30dp"
-                android:layout_height="30dp"
-                android:background="@drawable/logo_bg"
-                android:gravity="center"
-                android:text="▶"
-                android:textColor="#FFFFFF"
-                android:textSize="14sp" />
+            <ImageView
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:src="@drawable/logo"
+                android:scaleType="centerCrop" />
 
             <TextView
                 android:layout_width="0dp"
@@ -46,43 +43,6 @@
                 android:gravity="center"
                 android:text="🔍"
                 android:textSize="20sp" />
-        </LinearLayout>
-
-        <!-- search row -->
-        <LinearLayout
-            android:id="@+id/searchRow"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:paddingLeft="14dp"
-            android:paddingRight="14dp"
-            android:paddingBottom="10dp"
-            android:visibility="gone">
-
-            <EditText
-                android:id="@+id/searchBox"
-                android:layout_width="0dp"
-                android:layout_height="48dp"
-                android:layout_weight="1"
-                android:background="@drawable/search_bg2"
-                android:paddingLeft="16dp"
-                android:paddingRight="12dp"
-                android:hint="Gaana ya singer search karo..."
-                android:textColor="#FFFFFF"
-                android:textColorHint="#8A94A0"
-                android:singleLine="true"
-                android:inputType="text"
-                android:imeOptions="actionSearch" />
-
-            <Button
-                android:id="@+id/searchBtn"
-                android:layout_width="wrap_content"
-                android:layout_height="48dp"
-                android:layout_marginLeft="8dp"
-                android:background="@drawable/btn_pink"
-                android:text="Search"
-                android:textColor="#FFFFFF"
-                android:textStyle="bold" />
         </LinearLayout>
 
         <!-- filter chips (YouTube Music home jaisi) -->
@@ -556,5 +516,64 @@
                 android:textColor="#FFFFFF"
                 android:textSize="22sp" />
         </LinearLayout>
+    </LinearLayout>
+
+    <!-- ================= SEARCH SCREEN (YouTube Music style) ================= -->
+    <LinearLayout
+        android:id="@+id/searchPanel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:background="#030303"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="60dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingLeft="4dp"
+            android:paddingRight="8dp">
+
+            <TextView
+                android:id="@+id/backSearch"
+                android:layout_width="46dp"
+                android:layout_height="48dp"
+                android:gravity="center"
+                android:text="←"
+                android:textColor="#FFFFFF"
+                android:textSize="22sp" />
+
+            <EditText
+                android:id="@+id/searchBox"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_weight="1"
+                android:background="@drawable/search_bg2"
+                android:paddingLeft="16dp"
+                android:paddingRight="12dp"
+                android:hint="Search songs or artists..."
+                android:textColor="#FFFFFF"
+                android:textColorHint="#8A94A0"
+                android:singleLine="true"
+                android:inputType="text"
+                android:imeOptions="actionSearch" />
+
+            <TextView
+                android:id="@+id/micBtn"
+                android:layout_width="46dp"
+                android:layout_height="48dp"
+                android:gravity="center"
+                android:text="🎤"
+                android:textSize="19sp" />
+        </LinearLayout>
+
+        <ListView
+            android:id="@+id/suggestList"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:divider="#1D1D1D"
+            android:dividerHeight="1dp" />
     </LinearLayout>
 </FrameLayout>
